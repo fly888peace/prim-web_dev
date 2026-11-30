@@ -91,6 +91,9 @@ def analyze(req: AnalyzeRequest, request: Request, response: Response):
 @app.get("/api/history")
 def history(request: Request, response: Response, limit: int = 10):
     sid = get_session_id(request, response)
+    # 夹到 0~100：?limit=-1 在 SQLite 里是「不限」，PostgreSQL 会直接报错，
+    # 而 ?limit=999999 又等于把整个库拉一遍。上限 100 对弹窗足够用。
+    limit = min(max(limit, 0), 100)
     return get_history(sid, limit)   # 只回这个会话自己的；条数由 ?limit= 决定
 
 

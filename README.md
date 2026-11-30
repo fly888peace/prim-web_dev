@@ -13,7 +13,7 @@
 - 动画：anime.js 4
 - 后端：FastAPI ＋ uvicorn
 - 分析：snownlp（情感）、pypinyin（注音）
-- 存储：SQLite
+- 存储：PostgreSQL 14 ＋ psycopg 3
 - 线上：Nginx（静态文件 ＋ `/api/` 反向代理）＋ systemd 托管后端，HTTPS 由 certbot 签发
 
 **线上是同源部署**：浏览器只跟 80 / 443 打交道，`/api/` 由 Nginx 转发给只监听
@@ -49,7 +49,7 @@ web_dev/
 
 ## 本地跑起来
 
-需要：**Node.js 18.18+**（推荐 20+）、**Python 3.11+**。
+需要：**Node.js 18.18+**（推荐 20+）、**Python 3.11+**、**PostgreSQL 14+**。
 
 > Python 版本别用 3.10：`requirements.txt` 里的 `dnspython==2.9.2`、`starlette==1.10.0`
 > 都要求 `>=3.11`，在 3.10 上 pip 会直接报「找不到匹配的版本」。
@@ -65,6 +65,16 @@ cp .env.example .env          # ALLOWED_ORIGINS 填 http://localhost:3000
 fastapi dev                   # → http://localhost:8000，接口文档在 /docs
 ```
 
+数据库不再是 SQLite。第一次跑之前，先把角色和库建出来：
+
+```bash
+sudo -u postgres psql -c "CREATE ROLE prim LOGIN PASSWORD '换成你的密码';"
+sudo -u postgres psql -c "CREATE DATABASE prim_web OWNER prim;"
+```
+
+然后在 `backend/.env` 里填 `DATABASE_URL=postgresql://prim:密码@localhost:5432/prim_web`。
+表和索引由 `storage.py` 的 `init_db()` 在启动时自建，不用手动建表。
+
 **前端**（另开一个终端）
 
 ```bash
@@ -78,7 +88,7 @@ npm run dev                   # → http://localhost:3000
 
 ## 部署到服务器
 
-前提：服务器上已装好 Python 3.11+、Node.js 18.18+ 和 Nginx。
+前提：服务器上已装好 Python 3.11+、Node.js 18.18+、PostgreSQL 14+ 和 Nginx。
 
 **1. 拉取代码**
 
@@ -102,7 +112,7 @@ cd backend
 python3 -m venv .venv             # 首次部署才需要
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env              # ALLOWED_ORIGINS 填 http://服务器IP
+cp .env.example .env              # ALLOWED_ORIGINS、DATABASE_URL 都填好
 ```
 
 **4. 后端：委托给 systemd**（首次部署才需要）
@@ -273,8 +283,9 @@ certbot renew --dry-run                  # 续期彩排
 | 键 | 说明 | 本地 | 线上 |
 | --- | --- | --- | --- |
 | `ALLOWED_ORIGINS` | 允许跨源访问的前端地址，多个用逗号隔开 | `http://localhost:3000` | `https://superflyai.xyz`（线上同源后其实用不上，填真实地址只是占位） |
+| `DATABASE_URL` | PostgreSQL 连接串，密码写在这里（`.env` 不进 Git） | `postgresql://prim:密码@localhost:5432/prim_web` | 同左，库在本机就用 `localhost` |
 
-六个容易踩的点：
+七个容易踩的点：
 
 1. `NEXT_PUBLIC_` 前缀的值会**被打包进浏览器代码**，且是**构建时写死的**。改了必须重新
    `npm run build`，只重启服务没用；也只能放公开地址，不能放密钥。
@@ -295,6 +306,10 @@ certbot renew --dry-run                  # 续期彩排
    换成真实 ID 后同样要重新 `npm run build`。想看它有没有生效，别翻网页源码
    （源码里只有序列化的配置），去 DevTools → Elements 看 `<head>` 里那两条 `<script>`，
    或 Network 里筛 `gtag`。
+7. `DATABASE_URL` 只放在 `backend/.env`，**别写进代码**。`main.py` 是先 `import storage`
+   再 `load_dotenv()`，所以 `storage.py` 不能在模块顶层读环境变量——那样读到的是空值，
+   会退回到默认 DSN 然后连不上。现在是每次 `get_conn()` 时现读。改了 `.env` 同样要
+   `systemctl restart PRIM-WEB_DEV.service`。
 
 ## 接口
 
